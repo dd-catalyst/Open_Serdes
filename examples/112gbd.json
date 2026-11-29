@@ -1,0 +1,20 @@
+{
+  "link": {
+    "baud_gbd": 112,
+    "length_m": 0.05,
+    "tx_bw_ghz": 70,
+    "pre_taps": 3,
+    "post_taps": 9
+  },
+  "receiver": {
+    "ctle_zero_ghz": 10,
+    "ctle_pole_ghz": 36,
+    "ctle_bw_ghz": 72,
+    "vga_gain_db": 0,
+    "vga_bw_ghz": 76,
+    "adc_bw_ghz": 80,
+    "adc_bits": 7,
+    "adc_thermal_mv": 1,
+    "adc_jitter_fs": 70
+  }
+}

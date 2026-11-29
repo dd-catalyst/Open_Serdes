@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-serdes"
+version = "0.1.0"
+description = "Behavioral SerDes simulation with source-resolved receiver noise"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.20"]
+readme = "README.md"
+license = "MIT"
+
+[project.scripts]
+open-serdes = "open_serdes.__main__:main"
+
+[tool.setuptools]
+packages = ["open_serdes"]
