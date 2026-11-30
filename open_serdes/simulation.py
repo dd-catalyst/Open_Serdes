@@ -4,6 +4,8 @@ import numpy as np
 from .channel import BOARDS, Board, C0
 from .receiver import Receiver, apply_ffe, design_ffe, noise_lags
 
+MODULATIONS = {"NRZ": 2, "PAM4": 4, "PAM6": 6, "PAM8": 8}
+
 
 @dataclass(frozen=True)
 class Link:
@@ -25,8 +27,8 @@ class Link:
         integers = (self.symbols, self.osr, self.pre_taps, self.post_taps, self.seed)
         if not all(isinstance(v, int) for v in integers):
             raise ValueError("symbol, sample, tap counts and seed must be integers")
-        if self.modulation not in ("PAM4", "NRZ"):
-            raise ValueError("modulation must be PAM4 or NRZ")
+        if self.modulation not in MODULATIONS:
+            raise ValueError("modulation must be one of " + ", ".join(MODULATIONS))
         if self.symbols < 256 or self.osr < 2 or min(integers[2:]) < 0:
             raise ValueError("need >=256 symbols, >=2 samples/UI and nonnegative taps/seed")
         if self.pre_taps + self.post_taps + 1 >= self.symbols:
@@ -43,7 +45,22 @@ def _ratio_db(numerator, denominator):
     return float(10 * np.log10(numerator / denominator))
 
 
-def simulate(link=Link(), receiver=Receiver(), board: Board = BOARDS["fr4"]):
+def error_counts(codes, detected, m):
+    symbol_errors = int(np.count_nonzero(codes != detected))
+    stats = {"symbol_errors": symbol_errors, "symbols_counted": codes.size,
+             "observed_ser": symbol_errors / codes.size}
+    if m == 6:
+        # Six equiprobable symbols have no integral fixed-width payload mapping.
+        return dict(stats, bits_counted=None, bit_errors=None, observed_ber=None)
+    width = (m - 1).bit_length()
+    gray = np.arange(m) ^ (np.arange(m) >> 1)
+    popcount = np.array([bin(i).count("1") for i in range(m)])
+    bit_errors = int(popcount[gray[codes] ^ gray[detected]].sum())
+    bits = codes.size * width
+    return dict(stats, bits_counted=bits, bit_errors=bit_errors, observed_ber=bit_errors / bits)
+
+
+def simulate(link=Link(), receiver=Receiver(), board: Board = BOARDS["fr4"], *, include_plots=False):
     """Simulate one periodic IID record and return JSON-compatible SI-unit results."""
     baud = link.baud_gbd * 1e9
     fs = baud * link.osr
@@ -69,7 +86,7 @@ def simulate(link=Link(), receiver=Receiver(), board: Board = BOARDS["fr4"]):
     pulse = pulse_os[sample_at]
     slope_pulse = np.fft.irfft(2j * np.pi * freq * pulse_spectrum, n=nt)[sample_at]
 
-    m = 4 if link.modulation == "PAM4" else 2
+    m = MODULATIONS[link.modulation]
     levels = np.linspace(-link.tx_vpp / 2, link.tx_vpp / 2, m)
     symbol_variance = np.mean(levels**2)
     offsets = np.arange(-link.pre_taps, link.post_taps + 1)
@@ -91,11 +108,23 @@ def simulate(link=Link(), receiver=Receiver(), board: Board = BOARDS["fr4"]):
     codes = rng.integers(m, size=n)
     symbols = levels[codes]
     waveform = np.fft.rfft(np.repeat(symbols, link.osr)) * signal_path
-    clean = np.fft.irfft(waveform, n=nt)[sample_at]
+    clean_os = np.fft.irfft(waveform, n=nt)
+    clean = clean_os[sample_at]
+    if include_plots:
+        # Center each two-UI trace at the actual ADC sampling phase.
+        centers = sample_at[np.linspace(0, n - 1, min(192, n), dtype=int)]
+        eye_offsets = np.arange(-link.osr, link.osr + 1)
+        eye_indices = (centers[:, None] + eye_offsets) % nt
+        eye = clean_os[eye_indices]
+    del clean_os
     sources = {}
     for name, (path, density) in paths.items():
         white = rng.normal(0, density * np.sqrt(fs / 2), nt)
-        sources[name] = np.fft.irfft(np.fft.rfft(white) * path, n=nt)[sample_at]
+        filtered = np.fft.irfft(np.fft.rfft(white) * path, n=nt)
+        sources[name] = filtered[sample_at]
+        if include_plots:
+            eye += filtered[eye_indices]
+        del filtered
     sources["adc_thermal"] = rng.normal(0, receiver.adc_thermal_mv * 1e-3, n)
     slope = np.fft.irfft(2j * np.pi * freq * waveform, n=nt)[sample_at]
     sources["adc_aperture"] = slope * rng.normal(0, sigma_t, n)
@@ -122,13 +151,10 @@ def simulate(link=Link(), receiver=Receiver(), board: Board = BOARDS["fr4"]):
     output = apply_ffe(digitized, offsets, weights)
     clean_output = apply_ffe(clean, offsets, weights)
     detected = np.searchsorted((levels[:-1] + levels[1:]) / 2, output)
-    errors = (codes ^ (codes >> 1)) ^ (detected ^ (detected >> 1))
-    bit_errors = int(np.sum((errors & 1) + (errors >> 1)))
-    bits = n * (m.bit_length() - 1)
     nyquist_gain = np.abs(board.response(baud / 2, link.length_m))
     if nyquist_gain == 0:
         raise ValueError("channel gain underflows at baud Nyquist")
-    return {
+    result = {
         "link": asdict(link), "receiver": asdict(receiver), "board": asdict(board),
         "nyquist_ghz": baud / 2e9, "nyquist_il_db": float(-20 * np.log10(nyquist_gain)),
         "sampling_peak_ui": peak / link.osr, "adc_main_cursor_v_per_v": float(pulse[0]),
@@ -138,6 +164,16 @@ def simulate(link=Link(), receiver=Receiver(), board: Board = BOARDS["fr4"]):
         "residual_isi_rms_mv": 1e3 * np.sqrt(_mean_square(clean_output - symbols)),
         "combined_rx_error_rms_mv": 1e3 * np.sqrt(_mean_square(output - clean_output)),
         "decision_sndr_db": _ratio_db(_mean_square(symbols), _mean_square(output - symbols)),
-        "symbol_errors": int(np.sum(detected != codes)), "bits_counted": bits,
-        "bit_errors": bit_errors, "observed_ber": bit_errors / bits,
+        **error_counts(codes, detected, m),
     }
+    if include_plots:
+        thresholds = (levels[:-1] + levels[1:]) / 2
+        counts, edges = np.histogram(output, bins=128)
+        result["plots"] = {
+            "eye_time_ui": (eye_offsets / link.osr).tolist(),
+            "eye_voltage_v": eye.tolist(),
+            "decision_edges_v": edges.tolist(),
+            "decision_counts": counts.tolist(),
+            "thresholds_v": thresholds.tolist(),
+        }
+    return result

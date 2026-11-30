@@ -1,43 +1,47 @@
-# 模型与核验
+# Model and validation
 
-## 从材料参数到复数信道响应
+## Complex channel response
 
-预设使用均匀、匹配的差分带状线，介质有效介电常数取层压板 Dk。FR-4 使用 370HR 在 10 GHz 的典型 Dk = 3.92、Df = 0.0250，低损耗预设使用 I-Tera MT40 的 3.45、0.0031。同一种板材的玻纤结构和树脂含量也会改变参数，实板可通过配置覆盖。两个预设共用示例导体损耗 2 dB/m @ 1 GHz，方便单独考察介质差异；几何与铜箔粗糙度需要用实际走线校准。[Isola 370HR 典型值和结构表](https://www.isola-group.com/pcb-laminates-prepreg/370hr-laminate-prepreg/) · [Isola I-Tera MT40 典型值](https://www.isola-group.com/wp-content/uploads/data-sheets/5212_tv_i-tera-mt40.pdf)
+The presets model uniform, matched differential striplines with effective permittivity equal to laminate Dk. The FR-4 preset uses 370HR typical values at 10 GHz (Dk 3.92, Df 0.0250). The low-loss preset uses I-Tera MT40 (3.45, 0.0031). Glass construction and resin content affect both values. Both presets use an illustrative conductor loss of 2 dB/m at 1 GHz to isolate dielectric differences. Override these inputs to match a measured stackup, trace geometry, and copper roughness. [Isola 370HR properties and constructions](https://www.isola-group.com/pcb-laminates-prepreg/370hr-laminate-prepreg/) · [Isola I-Tera MT40 typical values](https://www.isola-group.com/wp-content/uploads/data-sheets/5212_tv_i-tera-mt40.pdf)
 
-对正频率，令 `L(f) = ln[(f_high + jf)/(f_low + jf)]`，`ε(f) = ε_inf + A L(f)`。用 10 GHz 处 `ε = Dk(1 − j Df)` 确定两个实系数。1 MHz 与 10 THz 是模型松弛带的边界假设。复介电常数同时决定介质损耗与相位色散。该形式来自宽带介质松弛模型。[Djordjević 等的 FR-4 宽带建模论文](https://mtt.etf.bg.ac.rs/Mikrotalasna.Tehnika/Clanci/FR4_EMC_2001.pdf)
+At positive frequency, define `L(f) = ln[(f_high + jf)/(f_low + jf)]` and `ε(f) = ε_inf + A L(f)`. The complex anchor `ε = Dk(1 − j Df)` at 10 GHz determines the two real coefficients. The assumed relaxation band extends from 1 MHz to 10 THz. Complex permittivity sets both dielectric attenuation and phase dispersion. [Djordjević et al., Wideband Frequency-Domain Characterization of FR-4](https://mtt.etf.bg.ac.rs/Mikrotalasna.Tehnika/Clanci/FR4_EMC_2001.pdf)
 
-对长度 ℓ，`H = exp[−ℓ(γd + γc)]`。其中 `γd = j2πf√ε(f)/c`，`γc = (1+j) k √(f/1 GHz) ln(10)/20`，k 的单位为 dB/m。报告的插损为 `−20 log10 |H(baud/2)|`，相位包含飞行时间。低损耗近似下介质的幅度衰减约为 `π f √Dk Df / c` Np/m。模型忽略直流铜阻、阻抗不连续和板材各向异性。`ideal` 预设可验证无损传播，零长度可验证直通。
+For length ℓ, `H = exp[−ℓ(γd + γc)]`, with `γd = j2πf√ε(f)/c` and `γc = (1+j) k √(f/1 GHz) ln(10)/20`. The conductor coefficient k is in dB/m. Insertion loss is `−20 log10 |H(baud/2)|`. Phase includes flight time. In the low-loss limit the dielectric amplitude attenuation is approximately `π f √Dk Df / c` Np/m. The model omits DC copper resistance, impedance discontinuities, and material anisotropy. The ideal preset provides lossless propagation. Zero length gives unity transmission.
 
-## 从噪声注入点到 ADC
+## Modulation and sampling
 
-IID 等概率 NRZ/PAM4 符号经零阶保持和单极点 TX 低通后进入信道。模拟频率网格为每 UI 的 `osr` 倍，默认 8 倍。信号与噪声在该网格上滤波，ADC 每 UI 采样一次。采样取单符号脉冲绝对值最大的栅格点。计算使用周期稳态记录，抽头与延时在同一记录内循环对齐。
+For M = 2, 4, 6, or 8, level i is `Vpp × [i/(M−1) − 1/2]` for i from 0 to M−1. Independent symbols use equal probabilities. The slicer places thresholds at adjacent-level midpoints. The FFE uses the mean squared level as the symbol variance. For NRZ, PAM4, and PAM8, bit errors are the Hamming distance between the transmitted and detected reflected Gray labels, summed over all symbols. An IID PAM6 symbol has entropy log2(6) bits. An actual payload BER requires an encoder and decoder, so this uncoded model reports SER for PAM6.
 
-| 误差源 | 参数单位与参考平面 | 到 ADC 的路径或换算 |
+A zero-order hold and single-pole transmitter filter precede the channel. The analog grid uses `osr` samples per unit interval (UI), with a default of eight. The ADC samples once per UI at the grid point maximizing the absolute single-symbol pulse. Signals and tap delays use circular alignment over a periodic steady-state record.
+
+## Receiver error sources
+
+| Source | Reference plane and units | Path to the ADC or conversion rule |
 |---|---|---|
-| CTLE 噪声 | 差分输入等效、单边 nV/√Hz | CTLE × VGA × ADC 跟踪低通 |
-| VGA 噪声 | VGA 输入等效、单边 nV/√Hz | VGA × ADC 跟踪低通 |
-| ADC 热噪声 | 每次采样的 mV RMS | 在 ADC 输入叠加独立高斯样本 |
-| 孔径抖动 | 每次采样的 fs RMS | 瞬时信号斜率乘独立采样时间误差，小抖动一阶近似 |
-| 量化 | 全量程 Vpp、整数位数 N | 逐样本 mid-rise 编码，步长 Δ = Vpp/2ᴺ |
-| 削顶 | ±Vpp/2 | 超出满量程的部分单独记录，量化误差相对限幅后的电压计算 |
+| CTLE noise | Differential input-referred, one-sided nV/√Hz | CTLE × VGA × ADC tracking filter |
+| VGA noise | VGA input-referred, one-sided nV/√Hz | VGA × ADC tracking filter |
+| ADC thermal noise | mV RMS per sample | Independent Gaussian samples at the ADC input |
+| Aperture jitter | fs RMS per sample | Instantaneous signal slope times independent timing error, to first order |
+| Quantization | Full range in Vpp and integer resolution N | Sample-by-sample mid-rise coding with step Δ = Vpp/2ᴺ |
+| Clipping | Rails at ±Vpp/2 | Overload beyond the rails is recorded separately. Quantization error is relative to the limited voltage. |
 
-CTLE 为一个零点、两个实极点，直流增益为 1。VGA 有可调电压增益和独立极点，ADC 跟踪低通也有独立极点。前端噪声密度是可调等效参数，默认值用于比较架构。晶体管内部多个跨导、反馈电阻与增益码之间的噪声变化需要电路级数据拟合。
+The CTLE has one zero, two real poles, and unity DC gain. The VGA has adjustable voltage gain and its own pole. The ADC tracking filter has an independent pole. Default input-referred noise densities support architecture comparisons. Fitting gain-code-dependent noise from individual transconductors and feedback resistors requires circuit-level data.
 
-解析预算对每个模拟噪声源积分单边功率谱 `e_n² |H_i(f)|²`。在波形采样率 Fs 下，滤波前的离散白噪声 RMS 为 `e_n √(Fs/2)`。计算积分及符号间自协方差时保留到 Fs/2 的频率，包含折叠入 ADC 奈奎斯特带宽的贡献。量化的解析值 Δ/√12 假设误差均匀且去相关。仿真使用实际码值并保留误差相关性。孔径模型使用滤波后无噪信号的斜率，忽略噪声斜率与抖动的二阶交叉项。[Analog Devices ADC 动态指标](https://www.analog.com/media/en/training-seminars/design-handbooks/Practical-Analog-Design-Techniques/Section4.pdf) · [Analog Devices MT-007](https://www.analog.com/media/en/training-seminars/tutorials/mt-007.pdf)
+For each analog source, the analytical budget integrates its one-sided power spectral density `e_n² |H_i(f)|²`. White noise before filtering has discrete-time RMS `e_n √(Fs/2)` at waveform sample rate Fs. The variance and symbol-spaced autocovariance include frequencies up to Fs/2, including contributions aliased into the ADC Nyquist band. The analytical quantization estimate Δ/√12 assumes uniform, decorrelated error. The waveform retains actual code values and their correlations. Aperture jitter uses the slope of the filtered signal and neglects second-order jitter interactions with the noise slope. [Analog Devices ADC dynamic specifications](https://www.analog.com/media/en/training-seminars/design-handbooks/Practical-Analog-Design-Techniques/Section4.pdf) · [Analog Devices MT-007](https://www.analog.com/media/en/training-seminars/tutorials/mt-007.pdf)
 
-## FFE 噪声惩罚的参考增益
+## FFE noise penalty
 
-用采样脉冲和 IID 符号方差构造输入信号协方差，加上各噪声源的协方差后求解线性 MMSE 方程，再将抽头缩放到主游标响应为 1。量化在设计方程中采用白噪声近似，削顶只进入波形验证。输出为 `y[n] = Σ w[k] x[n−k]`。负偏移对应需要缓存的后续输入样本。
+The sampled pulse and IID symbol variance determine the input signal covariance. The solver adds each noise covariance, solves the linear MMSE normal equations, and scales the weights to unit main-cursor response. The design uses the white quantization approximation. The waveform evaluation includes clipping. The output is `y[n] = Σ w[k] x[n−k]`. Negative offsets require buffering later input samples.
 
-若未均衡主游标为 h₀，等主游标单抽头的增益是 1/h₀。对白噪声，FFE 相对此基准的功率比是 `h₀² Σw²`。对第 i 个有色噪声源，功率比是 `h₀² (wᵀ Rᵢ w) / Rᵢ[0,0]`。取 10 log10 得到惩罚 dB，负值表示该噪声经 FFE 后低于基准。输出 RMS 与惩罚 dB 使用不同参考平面。报告另外保留各噪声实现经过同一组抽头后的波形 RMS、剩余 ISI、相对于理想符号的总误差以及 Gray 编码的误比特计数。
+For an unequalized main cursor h₀, a one-tap reference gain of 1/h₀ restores the same cursor. The white-noise power ratio is `h₀² Σw²`. For colored source i the ratio is `h₀² (wᵀ Rᵢ w) / Rᵢ[0,0]`. Taking 10 log10 of each ratio gives the penalty in dB. A negative value indicates lower noise than the equal-cursor reference. The simulator also reports source waveform RMS, residual ISI, total error relative to the ideal symbols, and observed decision errors.
 
-## 对已有参考材料的检查
+## Reference checks
 
-| 检查项 | 复核方法与结论 |
+| Item | Method and result |
 |---|---|
-| 参考代码的插损归一化 | 用 28 GHz 奈奎斯特频率、1 dB 直流损耗、20 dB 目标插损和 0.4 导体损耗占比调用原解析函数。直流与奈奎斯特频点分别返回 1 和 20 dB，归一化成立。该参数化未指定层压板或走线长度。 |
-| 参考代码的 7 位 ADC | 1 Vpp 均匀斜坡的误差标准差为 2.255274 mV，与 Δ/√12 相符。高过载时应直接统计削顶。 |
-| 参考讲稿中的抖动上限 | 对 56 GHz 正弦和 70 fs RMS 抖动，−20 log10(2πfσt) = 32.17 dB，与约 32 dB 一致。PAM 波形在采样时刻有不同的斜率分布。 |
-| 参考代码的 AFE 和 FFE 预算 | 前端噪声从 CTLE 前一个节点注入，ADC 有单独的采样噪声。其 FFE 指标按白噪声和主游标增益归一化。本项目保留白噪声指标，另计算 CTLE、VGA 两个注入点的协方差，并跟踪各自的波形。 |
+| Reference insertion-loss normalization | At 28 GHz Nyquist, with 1 dB DC loss, a 20 dB target and conductor fraction 0.4, the reference function returns 1 dB at DC and 20 dB at Nyquist. The parameters describe a loss target independent of physical material or length. |
+| Reference 7-bit ADC | A uniform 1 Vpp ramp produces 2.255274 mV standard deviation of quantization error, consistent with Δ/√12. Overload needs separate measurement. |
+| Reference jitter limit | At 56 GHz and 70 fs RMS, the sine-wave expression −20 log10(2πfσt) gives 32.17 dB, consistent with the approximate 32 dB claim. A sampled PAM waveform has its own slope distribution. |
+| Reference AFE and FFE budget | The reference injects front-end noise before the CTLE, adds sampled ADC noise, and normalizes the FFE metric for white noise and main-cursor gain. Open_Serdes additionally models separate CTLE and VGA noise covariances and propagates both waveforms. |
 
-自动测试覆盖材料锚点、无损延时与长度级联、量化边界、单极点噪声积分、均衡器的对齐、解析预算与波形统计的一致性。默认 FR-4 参数下，16,384 个符号的网格检查中，8、16、32 样本/UI 给出的 CTLE 噪声解析值分别为 0.68944、0.68948、0.68948 mV RMS。该检查描述数值收敛性。板材插损和芯片噪声的绝对精度仍需实测校准。
+Tests cover the material anchor, lossless delay and cascaded length, quantizer boundaries, single-pole noise integration, equalizer alignment, and predicted versus sampled noise. For default FR-4 over 16,384 symbols, 8, 16, and 32 samples/UI give predicted CTLE noise of 0.68944, 0.68948, and 0.68948 mV RMS. This measures numerical convergence. Absolute accuracy of board loss and receiver noise requires hardware calibration.

@@ -6,6 +6,7 @@ import numpy as np
 from open_serdes import BOARDS, Board, Link, Receiver, simulate
 from open_serdes.channel import C0
 from open_serdes.receiver import apply_ffe, design_ffe, noise_lags
+from open_serdes.simulation import error_counts
 
 
 class TransmissionLineTests(unittest.TestCase):
@@ -74,6 +75,32 @@ class ReceiverTests(unittest.TestCase):
 
 
 class LinkTests(unittest.TestCase):
+    def test_gray_bit_errors_for_every_pam8_pair(self):
+        labels = ["000", "001", "011", "010", "110", "111", "101", "100"]
+        for i, tx in enumerate(labels):
+            for j, rx in enumerate(labels):
+                counts = error_counts(np.array([i]), np.array([j]), 8)
+                self.assertEqual(counts["bits_counted"], 3)
+                self.assertEqual(counts["bit_errors"], sum(a != b for a, b in zip(tx, rx)))
+
+    def test_new_modes_and_plots(self):
+        for modulation, m in (("PAM6", 6), ("PAM8", 8)):
+            link = Link(modulation=modulation, length_m=0.25, symbols=4096)
+            result = simulate(link, include_plots=True)
+            plots = result.pop("plots")
+            self.assertEqual(result, simulate(link))
+            self.assertGreater(result["observed_ser"], 0)
+            self.assertEqual(result["observed_ser"], result["symbol_errors"] / link.symbols)
+            if m == 6:
+                self.assertTrue(all(result[k] is None for k in ("observed_ber", "bits_counted", "bit_errors")))
+            else:
+                self.assertEqual(result["bits_counted"], link.symbols * 3)
+                self.assertLessEqual(result["bit_errors"], 3 * result["symbol_errors"])
+            levels = np.linspace(-link.tx_vpp / 2, link.tx_vpp / 2, m)
+            np.testing.assert_allclose(plots["thresholds_v"], (levels[1:] + levels[:-1]) / 2)
+            self.assertEqual(sum(plots["decision_counts"]), link.symbols)
+            self.assertEqual(np.shape(plots["eye_voltage_v"]), (192, 2 * link.osr + 1))
+
     def test_statistical_budget_matches_waveform(self):
         result = simulate()
         for source in ("ctle", "vga", "adc_thermal", "adc_aperture", "adc_quantization"):
