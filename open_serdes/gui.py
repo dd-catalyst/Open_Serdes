@@ -9,6 +9,7 @@ from matplotlib.figure import Figure
 import numpy as np
 
 from . import BOARDS, simulate
+from .architecture import SignalPath, STAGES
 from .simulation import MODULATIONS
 
 
@@ -17,12 +18,16 @@ class SimulatorWindow:
         self.root = root
         self.link = link
         self.receiver = receiver
+        self.board = board
         self.boards = dict(BOARDS)
         if board != BOARDS[preset]:
             preset = "Configured"
             self.boards[preset] = board
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.fields = {}
+        self.sliders = {}
+        self.pages = {}
+        self.revision = 0
         self.future = None
         self.board_name = tk.StringVar(value=preset)
         self.modulation = tk.StringVar(value=link.modulation)
@@ -30,40 +35,61 @@ class SimulatorWindow:
         self.metrics = tk.StringVar()
 
         root.title("Open_Serdes | Link simulator")
-        root.geometry("1150x760")
-        root.minsize(850, 620)
+        root.geometry("1170x800")
+        root.minsize(880, 680)
         root.columnconfigure(1, weight=1)
-        root.rowconfigure(0, weight=1)
+        root.rowconfigure(1, weight=1)
+        header = tk.Frame(root, bg="#f5f8fa", padx=8, pady=5)
+        header.grid(row=0, column=0, columnspan=2, sticky="ew")
+        tk.Label(header, text="Signal path", font=("Segoe UI", 15, "bold"),
+                 fg="#17374a", bg="#f5f8fa").pack(anchor="w", padx=8)
+        self.diagram = SignalPath(header, self.show_stage, self.stage_summary)
+        self.diagram.pack(fill="x")
         controls = ttk.Frame(root, padding=12)
-        controls.grid(row=0, column=0, sticky="ns")
-        ttk.Label(controls, text="Link simulator", font=("Segoe UI", 17, "bold")).pack(anchor="w", pady=(2, 12))
-        tabs = ttk.Notebook(controls)
-        tabs.pack(fill="x")
-        link_tab, analog_tab, adc_tab = (ttk.Frame(tabs, padding=8) for _ in range(3))
-        for page, title in ((link_tab, "Link"), (analog_tab, "Analog"), (adc_tab, "ADC / FFE")):
-            tabs.add(page, text=title)
-        self._select(link_tab, "Modulation", self.modulation, MODULATIONS)
-        self._select(link_tab, "Channel", self.board_name, self.boards)
-        self._entries(link_tab, link, [
-            ("baud_gbd", "Symbol rate (GBd)"), ("length_m", "Length (m)"),
-            ("tx_vpp", "TX swing (Vpp)"), ("tx_bw_ghz", "TX bandwidth (GHz)"),
-            ("symbols", "Symbols"), ("osr", "Samples per UI"), ("seed", "Random seed")])
-        self._entries(analog_tab, receiver, [
-            ("ctle_zero_ghz", "CTLE zero (GHz)"), ("ctle_pole_ghz", "CTLE pole (GHz)"),
-            ("ctle_bw_ghz", "CTLE bandwidth (GHz)"), ("ctle_nv_sqrt_hz", "CTLE noise (nV/√Hz)"),
-            ("vga_gain_db", "VGA gain (dB)"), ("vga_bw_ghz", "VGA bandwidth (GHz)"),
-            ("vga_nv_sqrt_hz", "VGA noise (nV/√Hz)")])
-        self._entries(adc_tab, receiver, [
-            ("adc_bits", "ADC resolution (bits)"), ("adc_vpp", "ADC range (Vpp)"),
-            ("adc_thermal_mv", "Thermal noise (mV rms)"), ("adc_jitter_fs", "Aperture jitter (fs rms)"),
-            ("adc_bw_ghz", "Track bandwidth (GHz)")])
-        self._entries(adc_tab, link, [("pre_taps", "FFE precursor taps"), ("post_taps", "FFE postcursor taps")])
+        controls.grid(row=1, column=0, sticky="ns")
+        self.heading = ttk.Label(controls, font=("Segoe UI", 14, "bold"))
+        self.heading.pack(anchor="w", pady=(2, 8))
+        editor = ttk.Frame(controls)
+        editor.pack(fill="x")
+        editor.columnconfigure(0, minsize=250)
+        for stage in STAGES:
+            page = ttk.Frame(editor)
+            page.grid(row=0, column=0, sticky="nsew")
+            self.pages[stage] = page
+        self._select(self.pages["TX"], "Modulation", self.modulation, MODULATIONS)
+        self._entries("TX", link, [
+            ("baud_gbd", "Symbol rate (GBd)", (1, 224)), ("tx_vpp", "TX swing (Vpp)", (0.05, 2)),
+            ("tx_bw_ghz", "TX bandwidth (GHz)", (1, 200)), ("symbols", "Symbols", None),
+            ("osr", "Samples per UI", None), ("seed", "Random seed", None)])
+        preset_box = self._select(self.pages["Channel"], "Material preset", self.board_name, self.boards)
+        preset_box.bind("<<ComboboxSelected>>", self.load_board)
+        self._entries("Channel", link, [("length_m", "Trace length (m)", (0, 1))])
+        self._entries("Channel", board, [
+            ("dk", "Relative permittivity", (1, 10)), ("df", "Loss tangent", (0, 0.06)),
+            ("copper_db_per_m_at_1ghz", "Copper loss (dB/m at 1 GHz)", (0, 20))])
+        self._entries("CTLE", receiver, [
+            ("ctle_zero_ghz", "Zero (GHz)", (0.1, 80)), ("ctle_pole_ghz", "Pole (GHz)", (0.1, 150)),
+            ("ctle_bw_ghz", "Bandwidth (GHz)", (1, 150)), ("ctle_nv_sqrt_hz", "Input noise (nV/√Hz)", (0, 20))])
+        self._entries("VGA", receiver, [
+            ("vga_gain_db", "Gain (dB)", (-20, 30)), ("vga_bw_ghz", "Bandwidth (GHz)", (1, 150)),
+            ("vga_nv_sqrt_hz", "Input noise (nV/√Hz)", (0, 20))])
+        self._entries("ADC", receiver, [
+            ("adc_bits", "Resolution (bits)", (1, 16)), ("adc_vpp", "Full scale (Vpp)", (0.05, 3)),
+            ("adc_thermal_mv", "Thermal noise (mV rms)", (0, 10)), ("adc_jitter_fs", "Aperture jitter (fs rms)", (0, 300)),
+            ("adc_bw_ghz", "Tracking bandwidth (GHz)", (1, 150))])
+        self._entries("DSP", link, [("pre_taps", "FFE precursor taps", (0, 16)),
+                                    ("post_taps", "FFE postcursor taps", (0, 32))])
+        self.show_stage("TX")
+        for name in board.__dataclass_fields__:
+            self.fields[name][0].trace_add("write", self._material_changed)
+        for variable in [self.modulation, *(field[0] for field in self.fields.values())]:
+            variable.trace_add("write", self._edited)
         self.run_button = ttk.Button(controls, text="Run simulation", command=self.run)
         self.run_button.pack(fill="x", pady=(14, 6))
         ttk.Label(controls, textvariable=self.status, wraplength=225).pack(anchor="w")
 
         results = ttk.Frame(root, padding=(0, 12, 12, 8))
-        results.grid(row=0, column=1, sticky="nsew")
+        results.grid(row=1, column=1, sticky="nsew")
         results.columnconfigure(0, weight=1)
         results.rowconfigure(1, weight=1)
         ttk.Label(results, textvariable=self.metrics, justify="left").grid(row=0, column=0, sticky="w", pady=(0, 6))
@@ -79,17 +105,90 @@ class SimulatorWindow:
     def _select(page, label, variable, choices):
         row = page.grid_size()[1]
         ttk.Label(page, text=label).grid(row=row, column=0, sticky="w", pady=4)
-        ttk.Combobox(page, textvariable=variable, values=list(choices), state="readonly",
-                     width=11).grid(row=row, column=1, padx=(8, 0))
+        box = ttk.Combobox(page, textvariable=variable, values=list(choices), state="readonly", width=11)
+        box.grid(row=row, column=1, padx=(8, 0))
+        return box
 
-    def _entries(self, page, config, fields):
-        for name, label in fields:
+    def _entries(self, stage, config, fields):
+        page = self.pages[stage]
+        for name, label, bounds in fields:
             value = getattr(config, name)
             variable = tk.StringVar(value=str(value))
             row = page.grid_size()[1]
             ttk.Label(page, text=label).grid(row=row, column=0, sticky="w", pady=4)
             ttk.Entry(page, textvariable=variable, width=13).grid(row=row, column=1, padx=(8, 0))
             self.fields[name] = (variable, config.__dataclass_fields__[name].type, label)
+            if bounds:
+                self._slider(page, row + 1, name, bounds)
+
+    def _slider(self, page, row, name, bounds):
+        text, convert, _ = self.fields[name]
+        position = tk.DoubleVar()
+        low, high = bounds
+
+        def sync(*_):
+            try:
+                value = convert(text.get())
+            except ValueError:
+                return
+            if np.isfinite(value):
+                position.set(min(high, max(low, value)))
+
+        def drag(value):
+            value = float(value)
+            text.set(str(round(value)) if convert is int else f"{value:.4g}")
+
+        scale = ttk.Scale(page, from_=low, to=high, variable=position, command=drag)
+        scale.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(0, 5))
+        self.sliders[name] = scale
+        text.trace_add("write", sync)
+        sync()
+
+    def load_board(self, event=None):
+        board = self.boards[self.board_name.get()]
+        for name in board.__dataclass_fields__:
+            self.fields[name][0].set(str(getattr(board, name)))
+
+    def _material_changed(self, *_):
+        try:
+            material = tuple(float(self.fields[name][0].get()) for name in self.board.__dataclass_fields__)
+        except ValueError:
+            material = ()
+        for label, board in self.boards.items():
+            if material == tuple(getattr(board, name) for name in board.__dataclass_fields__):
+                self.board_name.set(label)
+                return
+        self.board_name.set("Custom")
+
+    def show_stage(self, stage):
+        self.heading.configure(text=f"{stage} parameters")
+        for name, page in self.pages.items():
+            if name == stage:
+                page.grid()
+            else:
+                page.grid_remove()
+
+    def stage_summary(self, stage):
+        def value(name):
+            return self.fields[name][0].get() or "–"
+
+        if stage == "TX":
+            return f"{self.modulation.get()} · {value('baud_gbd')} GBd"
+        if stage == "Channel":
+            return f"{value('length_m')} m · Dk {value('dk')}"
+        if stage == "CTLE":
+            return f"Zero {value('ctle_zero_ghz')} GHz"
+        if stage == "VGA":
+            return f"Gain {value('vga_gain_db')} dB"
+        if stage == "ADC":
+            return f"{value('adc_bits')} bit · {value('adc_vpp')} Vpp"
+        return f"FFE {value('pre_taps')} pre / {value('post_taps')} post"
+
+    def _edited(self, *_):
+        self.revision += 1
+        self.diagram.redraw()
+        if self.future is None:
+            self.status.set("Parameters changed. Run to update the plots.")
 
     def run(self):
         if self.future is not None:
@@ -104,13 +203,14 @@ class SimulatorWindow:
             link = replace(self.link, modulation=self.modulation.get(),
                            **{k: v for k, v in values.items() if hasattr(self.link, k)})
             receiver = replace(self.receiver, **{k: v for k, v in values.items() if hasattr(self.receiver, k)})
+            board = replace(self.board, **{k: values[k] for k in self.board.__dataclass_fields__})
         except ValueError as exc:
             self.status.set(str(exc))
             return
         self.run_button.state(["disabled"])
         self.status.set("Simulating…")
-        self.future = self.executor.submit(simulate, link, receiver, self.boards[self.board_name.get()],
-                                           include_plots=True)
+        self.run_revision = self.revision
+        self.future = self.executor.submit(simulate, link, receiver, board, include_plots=True)
         self.root.after(40, self._finish)
 
     def _finish(self):
@@ -120,7 +220,10 @@ class SimulatorWindow:
         try:
             result = self.future.result()
             self.draw(result)
-            self.status.set(f"Completed {result['symbols_counted']:,} symbols.")
+            if self.revision == self.run_revision:
+                self.status.set(f"Completed {result['symbols_counted']:,} symbols.")
+            else:
+                self.status.set("Parameters changed. Run to update the plots.")
         except (ValueError, ArithmeticError, MemoryError, np.linalg.LinAlgError) as exc:
             self.status.set(f"Run failed. {exc}")
         finally:

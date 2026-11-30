@@ -4,7 +4,7 @@ Open_Serdes is a Python behavioral simulator for NRZ, PAM4, PAM6, and PAM8 elect
 
 ## Interactive simulator
 
-![Desktop simulator with a 56 GBd PAM8 link over 15 cm of FR-4](docs/desktop-simulator.png)
+![Interactive TX to DSP signal path with CTLE controls and a 56 GBd PAM8 simulation](docs/desktop-simulator.png)
 
 Install the desktop extra and launch the GUI from the repository root. Desktop mode uses Tk and Matplotlib. On systems where Tk is packaged separately, install the Tk support for your Python interpreter.
 
@@ -13,7 +13,18 @@ python -m pip install -e ".[gui]"
 python -m open_serdes --gui
 ```
 
-Choose the modulation and board on the **Link** tab. Adjust the symbol rate, trace length, CTLE, VGA, ADC, or FFE and select **Run simulation**. The dashboard shows the analog eye at the ADC input, the post-FFE decision histogram and thresholds, the noise budget at both planes, and the FFE coefficients. Hover, zoom, pan, or save the figure using the plot toolbar. The eye includes CTLE and VGA noise. Sampled ADC thermal noise, aperture jitter, quantization, and clipping enter the decision histogram.
+Select a block in the **TX → Channel → CTLE → VGA → ADC → DSP** diagram to open its parameters. Drag a slider for a quick adjustment or type an exact value. Edits persist as you move between blocks. The diagram shows the current settings. Select **Run simulation** to update the plots. With the diagram focused, the left and right arrow keys select adjacent stages.
+
+| Block | Controls |
+|---|---|
+| TX | Modulation, symbol rate, swing, bandwidth, record length, oversampling, and seed |
+| Channel | Trace length, board preset, dielectric constant, loss tangent, and copper loss |
+| CTLE | Zero, pole, bandwidth, and input-referred noise |
+| VGA | Gain, bandwidth, and input-referred noise |
+| ADC | Resolution, full scale, thermal noise, aperture jitter, and tracking bandwidth |
+| DSP | RX FFE precursor and postcursor tap counts |
+
+The analog eye at the ADC input includes CTLE and VGA noise. The post-FFE histogram also includes sampled ADC thermal noise, aperture jitter, quantization, and clipping. The other two plots compare noise at the ADC and FFE output and show the fitted FFE coefficients. Use the plot toolbar to zoom, pan, or save the figure.
 
 ## Command line
 
