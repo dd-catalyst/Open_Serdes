@@ -10,6 +10,13 @@ requires-python = ">=3.9"
 dependencies = ["numpy>=1.20"]
 readme = "README.md"
 license = "MIT"
+keywords = ["SerDes", "signal integrity", "channel modeling", "PAM4", "equalization"]
+
+[project.urls]
+Repository = "https://github.com/dd-catalyst/Open_Serdes"
+Issues = "https://github.com/dd-catalyst/Open_Serdes/issues"
+Documentation = "https://github.com/dd-catalyst/Open_Serdes/blob/main/docs/model.md"
+Releases = "https://github.com/dd-catalyst/Open_Serdes/releases"
 
 [project.optional-dependencies]
 gui = ["matplotlib>=3.4"]

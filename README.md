@@ -2,6 +2,21 @@
 
 Open_Serdes is a Python behavioral simulator for NRZ, PAM4, PAM6, and PAM8 electrical links. It follows a differential voltage waveform from the transmitter to the slicer and tracks how CTLE, VGA, and ADC errors propagate through the receiver FFE.
 
+## Try a link experiment
+
+How much noise does a receiver equalizer add as a PCB trace gets longer? At 56 GBd PAM4, extending the example FR-4 trace from 10 cm to 20 cm raises the white-noise FFE penalty from 1.87 dB to 8.04 dB. Run the notebook to reproduce the sweep, then change the board or ADC resolution. The example extrapolates laminate properties from 10 GHz.
+
+[Run in Google Colab](https://colab.research.google.com/github/dd-catalyst/Open_Serdes/blob/v0.3.0/examples/ffe_noise.ipynb) · [Read the notebook on GitHub](examples/ffe_noise.ipynb) · [Model assumptions](docs/model.md)
+
+For a headless run, install the Python wheel from the GitHub release and write the result to JSON.
+
+```sh
+python -m pip install https://github.com/dd-catalyst/Open_Serdes/releases/download/v0.3.0/open_serdes-0.3.0-py3-none-any.whl
+python -m open_serdes --modulation PAM4 --length-m 0.10 --json > result.json
+```
+
+The default run should yield approximately `13.76` for `nyquist_il_db` and `1.87` for `ffe_white_penalty_db`. The `noise` object gives each source's ADC and post-FFE RMS voltage. The [agent guide](AGENTS.md) lists the configuration, model entry points, and verification commands.
+
 ## Interactive simulator
 
 ![Interactive TX to DSP signal path with CTLE controls and a 56 GBd PAM8 simulation](docs/desktop-simulator.png)
